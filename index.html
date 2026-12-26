@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Head Start</title>
+<meta name="claude:search" content="An exam prep planner. Add exams and mark busy days, and it works out which day to start studying. A deliberately annoying pop-up appears when it is time, and start dates can be saved to a calendar.">
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--ink:#1d1d1b;--mute:#6b6a64;--line:#dedcd4;--study:#2f6fed;--busy:#b9b6ac;--exam:#d6402b}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#21211f;--ink:#f0efe9;--mute:#a3a199;--line:#383733;--study:#5b8dff;--busy:#65635c;--exam:#ff6a52}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:24px 16px 60px}
+h1{margin:0}h2{font-size:1.05rem;margin:28px 0 8px}p{margin:6px 0;color:var(--mute)}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions":["notifications","menu-bar","overlay"]}</script>
+<main>
+<h1>Head Start</h1>
+<p>Clear your plate early, so exam study days are only for studying. Add anything worth more than 5%, plus weekly prep you need to stay on top of. Pop-ups are only for things worth more than 10%.</p>
+
+<style>
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:end}label{display:flex;flex-direction:column;font-size:.8rem;color:var(--mute);gap:3px}label input{font-size:1rem}
+.num{width:90px}label[hidden]{display:none}
+.ex{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:8px;display:flex;justify-content:space-between;gap:10px}
+.acts{display:flex;flex-direction:column;gap:6px;flex-shrink:0;align-self:start}.note{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--study);border-radius:8px;padding:10px 12px;margin-top:12px}.note.warn{border-left-color:var(--exam)}.note[hidden]{display:none}.note p{font-size:.9rem;margin:2px 0}.note button{margin-top:6px}
+.ex.now{border:2px solid var(--exam)}.ex p{font-size:.9rem;margin:2px 0}
+</style>
+<div class="row"><button id="inst" hidden>Install as Mac app</button><button id="perm" hidden>Turn on app reminders</button></div>
+<p id="sync" role="status"></p>
+<h2>Add an exam or assignment</h2>
+<form id="f">
+<label>Type<select id="k"><option value="exam">Exam</option><option value="work">Assignment</option><option value="weekly">Weekly task</option></select></label>
+<label>Name<input id="n" required placeholder="Bio midterm"></label>
+<label><span id="dl">Exam or due date</span><input id="d" type="date" required></label>
+<label class="big">Worth %<input id="w" class="num" type="number" min="1" max="100" value="25" required></label>
+<label class="big">Days needed<input id="p" class="num" type="number" min="1" max="30" value="4" required></label>
+<label id="ul" hidden>Repeats until<input id="u" type="date"></label>
+<button>Add</button>
+</form>
+<div id="hint" class="note" hidden></div>
+<div id="tip" class="note" hidden></div>
+<div id="crunch"></div>
+<h2>Your plan</h2>
+<div id="list"></div>
+
+<style>
+#cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+#cal b{font-size:.75rem;color:var(--mute);text-align:center}
+#cal button{padding:6px 2px;font-size:.8rem;min-height:44px}
+#cal .busy{background:var(--busy)}#cal .work{background:#e0a100;color:#1d1d1b}#cal .study{background:var(--study);color:#fff}#cal .exam{background:var(--exam);color:#fff}
+#cal .due{border:2px dashed var(--exam)}#cal .today{outline:2px solid var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+</style>
+<h2>Busy days</h2>
+<p>Tap any day you can't really study. Start dates move earlier to make up for it. Blue = exam study, yellow = assignment work, grey = busy, red = exam, dashed = due date, • = weekly task.</p>
+<div id="cal"></div>
+<div class="row">
+<button id="ics" hidden>Save start dates to Calendar</button>
+<button id="try">Preview the annoying pop-up</button>
+</div>
+<p id="msg" role="status"></p>
+</main>
+
+<style>
+#pop{position:fixed;inset:0;background:var(--exam);color:#fff;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto;z-index:9}
+#pop[hidden]{display:none}
+#pop div{max-width:460px;text-align:center}#pop h2{font-size:2rem;margin:0 0 10px}#pop p{color:#fff}
+#pop input,#pop button{background:#fff;color:#1d1d1b;margin:6px}#pop input{width:100%}
+#pop{app-region:drag}#pop input,#pop button{app-region:no-drag}
+#snz{position:relative;transition:transform .15s}
+</style>
+<div id="pop" hidden role="alertdialog" aria-modal="true" aria-labelledby="pt"><div>
+<h2 id="pt"></h2><p id="pb"></p>
+<p>Type: <strong id="phr"></strong></p>
+<input id="typed" autocomplete="off" aria-label="Type the sentence">
+<button id="ok" disabled></button>
+<button id="snz">Snooze 10 min</button>
+</div></div>
+
+<script>
+const $=i=>document.getElementById(i),KEY='headstart-v1';
+const toNum=s=>Date.parse(s)/864e5, toStr=n=>new Date(n*864e5).toISOString().slice(0,10);
+const today=()=>{const d=new Date();return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5};
+const nice=n=>new Date(n*864e5).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'});
+const isWork=e=>e.kind==='work';
+// Only these trigger pop-ups and calendar reminders. Everything else is planned quietly.
+const loud=e=>!e.rid&&(e.w>10||e.always===true);
+let S={exams:[],busy:[],ack:{},snoozed:{}};
+let local=null;try{local=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(local)local.exams=local.exams.filter(e=>!e.name.startsWith('Sample:'));
+
+// One stored document per item, plus one for busy days and pop-up state.
+let db=null,ready=false,known=new Map(),knownState='';
+const stateNow=()=>JSON.stringify({busy:S.busy,ack:S.ack,snoozed:S.snoozed,wake:S.wake||0,history:S.history||[],preview:S.preview||0});
+const failed=()=>{$('sync').textContent='A change did not save. Check your connection and try again.'};
+let pending=Promise.resolve();
+function save(){
+  if(!db){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}return}
+  const writes=[];
+  const now=new Map(S.exams.map(e=>[String(e.id),JSON.stringify(e)]));
+  for(const [id,j] of now)if(known.get(id)!==j)writes.push(db.doc('items/'+id).set(JSON.parse(j)).catch(failed));
+  for(const id of known.keys())if(!now.has(id))writes.push(db.doc('items/'+id).delete().catch(failed));
+  known=now;
+  if(stateNow()!==knownState){knownState=stateNow();writes.push(db.doc('meta/state').set(JSON.parse(knownState)).catch(failed))}
+  pending=Promise.all(writes);
+}
+function begin(){ready=true;document.querySelector('main').inert=false;$('sync').textContent='';render();resume();check();settle()}
+async function load(){
+  document.querySelector('main').inert=true;$('sync').textContent='Loading your plan…';
+  const slow=setTimeout(()=>{if(!ready)$('sync').textContent='Still loading. Check your connection.'},10000);
+  db=window.claude?.use?await window.claude.use('db'):null;
+  if(!db){clearTimeout(slow);if(local)S=local;begin();if(window.claude)$('sync').textContent='Saved in this browser only.';return}
+  let items=null,state=null;
+  const apply=()=>{
+    if(!items||!state)return;
+    S.exams=items.docs.map(d=>JSON.parse(JSON.stringify(d.data())));
+    known=new Map(S.exams.map(e=>[String(e.id),JSON.stringify(e)]));
+    if(state.exists)Object.assign(S,JSON.parse(JSON.stringify(state.data())));
+    knownState=stateNow();
+    if(ready){render();check();return}
+    const empty=!S.exams.length&&!state.exists;
+    if(empty&&(items.metadata?.fromCache||state.metadata?.fromCache))return;
+    clearTimeout(slow);
+    if(empty&&local?.exams.length){S=local;save()}
+    begin();
+  };
+  db.collection('items').onSnapshot(x=>{items=x;apply()},failed);
+  db.doc('meta/state').onSnapshot(x=>{state=x;apply()},failed);
+}
+
+// Exams claim study days first, so assignments are forced earlier, out of the way.
+function plan(){
+  const t=today(),used=new Set(),busy=new Set(S.busy),exDays=new Set(S.exams.filter(e=>!isWork(e)&&e.kind!=='weekly').map(e=>toNum(e.date)));
+  const iso=toStr(t),did=e=>(e.done||[]),logged=S.exams.some(e=>e.kind!=='weekly'&&did(e).includes(iso));
+  if(logged)used.add(t);
+  const spare=new Set();
+  const big=S.exams.filter(e=>e.kind!=='weekly'&&toNum(e.date)>=t).sort((a,b)=>isWork(a)-isWork(b)||toNum(b.date)-toNum(a.date)||b.w-a.w).map(e=>{
+    const days=[],need=Math.max(0,e.p-did(e).length);
+    const free=d=>!busy.has(toStr(d))&&!used.has(d)&&!exDays.has(d),due=toNum(e.date);
+    // Assignments avoid spare days, and use them only when there is no other room.
+    for(const strict of isWork(e)?[true,false]:[false])
+      for(let d=due-1;d>=t&&days.length<need;d--)if(free(d)&&!(strict&&(d===due-1||spare.has(d)))){days.push(d);used.add(d)}
+    days.sort((a,b)=>b-a);
+    if(!isWork(e)&&days.length){let d=days[days.length-1]-1;while(d>=t&&!free(d))d--;if(d>=t)spare.add(d)}
+    return{...e,days,start:days.length?days[days.length-1]:t,end:days.length?days[0]:t,short:need-days.length,need,logged:did(e).includes(iso)};
+  });
+  // Weekly tasks are small: they share days, but never land on an exam study day.
+  const study=new Set(big.filter(e=>!isWork(e)).flatMap(e=>e.days)),small=[];
+  for(const r of S.exams.filter(e=>e.kind==='weekly'))for(let due=toNum(r.date);due<=toNum(r.until);due+=7){
+    if(due<t||(r.done||[]).includes(toStr(due)))continue;
+    let d=due-1,moved=false;
+    while(d>=t&&(busy.has(toStr(d))||exDays.has(d)||study.has(d))){if(exDays.has(d)||study.has(d))moved=true;d--}
+    const ok=d>=t;
+    small.push({...r,id:`${r.id}-${due}`,rid:r.id,date:toStr(due),w:0,days:ok?[d]:[],start:ok?d:t,end:ok?d:t,short:ok?0:1,moved});
+  }
+  return[...big,...small].sort((a,b)=>a.start-b.start||b.w-a.w);
+}
+// Unfinished assignments and weekly tasks to get done before an exam's study days.
+const isExam=e=>!e.rid&&!isWork(e);
+const clearList=(x,P)=>P.filter(e=>(e.rid||isWork(e)&&e.need>0)&&e.start<=Math.max(x.start,today())&&toNum(e.date)<=toNum(x.date)+3);
+const names=list=>{const n=[...new Set(list.map(e=>e.name))];return n.length<2?n.join(''):n.slice(0,-1).join(', ')+' and '+n[n.length-1]};
+const away=x=>{const n=toNum(x.date)-today();return n===0?'today':n===1?'tomorrow':n===7?'in a week':`in ${n} days`};
+// Long stretches with almost no free days. A single free day doesn't end one.
+function crunches(P){
+  const t=today(),big=P.filter(e=>!e.rid),work=new Set(big.flatMap(e=>e.days)),dates=new Set(big.map(e=>toNum(e.date))),busy=new Set(S.busy.map(toNum));
+  const end=Math.max(t,...dates),out=[];let from=null;
+  const full=d=>d<=end&&(work.has(d)||busy.has(d)||dates.has(d));
+  for(let d=t;d<=end+1;d++){
+    if(full(d)){from??=d;continue}
+    if(from!==null&&full(d+1))continue;
+    if(from!==null){
+      const a=from,z=d-1,inside=x=>x>=a&&x<=z,n=[...work].filter(inside).length;
+      let open=0;for(let i=a;i<=z;i++)if(!full(i))open++;
+      if(z-a>=6&&n>=5&&open/(z-a+1)<=.2)out.push({a,z,open,items:big.filter(e=>e.days.some(inside))});
+      from=null;
+    }
+  }
+  return out;
+}
+// On a day with nothing planned: the assignment that frees the most days before the next exam.
+function getAhead(P){
+  const t=today(),iso=toStr(t);
+  if(S.busy.includes(iso)||P.some(e=>e.days.includes(t)||e.logged||isExam(e)&&toNum(e.date)===t))return null;
+  const left=P.filter(e=>!e.rid&&isWork(e)&&e.need>0),x=P.filter(e=>isExam(e)&&e.need).sort((a,b)=>toNum(a.date)-toNum(b.date))[0];
+  const before=x?clearList(x,P).filter(e=>!e.rid).sort((a,b)=>b.need-a.need):[];
+  return before.length?{e:before[0],x}:left.length?{e:left[0]}:null;
+}
+// Planned against logged days, from finished assignments. Similar names first, then everything.
+const kindOf=n=>n.toLowerCase().replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim();
+function pace(name,p){
+  const H=S.history||[],k=kindOf(name),same=k?H.filter(h=>kindOf(h.name)===k):[];
+  if(same.length>=2){const n=Math.max(1,Math.round(same.reduce((s,h)=>s+h.took,0)/same.length));return n===p?null:{n,why:`Your last ${same.length} like this took about ${n} day${n===1?'':'s'} each.`}}
+  if(H.length<3)return null;
+  const ratio=H.reduce((s,h)=>s+h.took,0)/H.reduce((s,h)=>s+h.planned,0),n=Math.max(1,Math.round(p*ratio));
+  return n===p?null:{n,why:`Your assignments usually take ${ratio>1?'longer':'less time'} than you plan.`};
+}
+function hint(){
+  const h=$('k').value==='work'&&$('n').value.trim()?pace($('n').value,+$('p').value):null;
+  $('hint').hidden=!h;$('hint').replaceChildren();
+  if(!h)return;
+  const b=el('button',`Use ${h.n} day${h.n===1?'':'s'}`);b.type='button';b.onclick=()=>{$('p').value=h.n;$('hint').hidden=true};
+  $('hint').append(el('p',h.why),b);
+}
+function notes(P){
+  const g=getAhead(P);
+  $('tip').hidden=!g;$('tip').replaceChildren();
+  if(g)$('tip').append(el('strong',`Free today? Get ahead on ${g.e.name}`),el('p',g.x?`It takes up the most room before ${g.x.name} (${away(g.x)}). A day on it now is one less later.`:`A day on it now is one less later. It's due ${nice(toNum(g.e.date))}.`));
+  $('crunch').replaceChildren(...crunches(P).map(c=>{
+    const b=el('div',null,'note warn'),w=c.items.filter(e=>isWork(e)&&e.need).sort((a,b)=>b.days.length-a.days.length)[0];
+    b.append(el('strong',`Crunch: ${nice(c.a)} to ${nice(c.z)}`),el('p',`${c.z-c.a+1} days with ${c.open?`only ${c.open}`:'none'} free: ${names(c.items)}.`),
+      el('p',w?(c.a>today()?`Finishing ${w.name} before ${nice(c.a)} would open up the most room.`:`${w.name} takes up the most room. Do it first, or ask about an extension.`):'This is all exam study, so keep other plans out of it.'));
+    return b;
+  }));
+}
+function el(tag,text,cls){const x=document.createElement(tag);if(text!=null)x.textContent=text;if(cls)x.className=cls;return x}
+function render(){
+  const P=plan(),t=today();
+  notes(P);hint();
+  $('list').replaceChildren();
+  if(!P.length)$('list').append(el('p','Nothing coming up yet.'));
+  const seen=new Set();
+  for(const e of P.filter(e=>!e.rid||!seen.has(e.rid)&&seen.add(e.rid))){
+    const now=(e.rid||e.need>0)&&e.start<=t,wk=!!e.rid,box=el('div',null,'ex'+(now?' now':'')),info=el('div');
+    if(wk)info.append(el('strong',`${e.name} (weekly)`),el('p',`Next due ${nice(toNum(e.date))}`),el('p',e.short?'No free day left before this one.':(e.start<=t?'Do it today.':`Do it ${nice(e.start)}.`)+(e.moved?' Moved earlier to keep exam study clear.':'')));
+    else info.append(el('strong',`${e.name} (${e.w}%)`),el('p',`${isWork(e)?'Due':'Exam'} ${nice(toNum(e.date))}`),el('p',!e.need?(isWork(e)?'All planned days done. Finished?':'All prep days done. Nice.'):`${e.need} of ${e.p} days left. `+(now?'Work on it today.':`Next: ${nice(e.start)}.`)));
+    if(!wk&&isWork(e)&&e.need&&e.days.length)info.append(el('p',`Finish by ${nice(e.end)}.`));
+    if(!wk&&e.short>0)info.append(el('p',`Warning: only ${e.days.length} clean days for the ${e.need} you still need.`));
+    const rm=el('button',!wk&&isWork(e)?'Finished, remove':'Remove');rm.onclick=()=>{
+      const it=S.exams.find(x=>x.id===e.id),took=it?.done?.length;
+      if(!wk&&isWork(e)&&took)S.history=[...(S.history||[]),{name:it.name,planned:it.p0||it.p,took}].slice(-60);
+      S.exams=S.exams.filter(x=>x.id!==(e.rid||e.id));save();render()};
+    const todo=isExam(e)&&e.need?clearList(e,P):[];
+    if(todo.length)info.append(el('p',`Clear first: ${names(todo)}.`));
+    const src=S.exams.find(x=>x.id===(e.rid||e.id)),acts=el('div',null,'acts');
+    const act=(label,fn)=>{const b=el('button',label);b.onclick=()=>{src.done=src.done||[];fn(src.done);save();render()};acts.append(b)};
+    if(wk){act('Done this week',a=>a.push(e.date));if(src.done?.length)act('Undo',a=>a.pop())}
+    else if(e.logged)act('Undo today',a=>a.splice(a.indexOf(toStr(t)),1));
+    else if(e.need)act('Did a day today',a=>a.push(toStr(t)));
+    else if(isWork(e)){const b=el('button','Not done, add a day');b.onclick=()=>{src.p0=src.p0||src.p;src.p++;save();render()};acts.append(b)}
+    acts.append(rm);box.append(info,acts);$('list').append(box);
+  }
+  const daysOf=w=>new Set(P.filter(e=>!e.rid&&isWork(e)===w).flatMap(e=>e.days)),datesOf=w=>new Set(P.filter(e=>!e.rid&&isWork(e)===w).map(e=>toNum(e.date)));
+  const study=daysOf(false),work=daysOf(true),exam=datesOf(false),due=datesOf(true),dots=new Set(P.filter(e=>e.rid).flatMap(e=>e.days));
+  const last=Math.min(Math.max(t+34,...exam,...due),t+180),first=t-new Date(t*864e5).getUTCDay();
+  $('cal').replaceChildren(...'SMTWTFS'.split('').map(c=>el('b',c)));
+  for(let d=first;d<=last;d++){
+    const k=toStr(d),b=el('button',new Date(d*864e5).toLocaleDateString(undefined,{month:'short',day:'numeric',timeZone:'UTC'}));
+    b.className=[exam.has(d)?'exam':study.has(d)?'study':work.has(d)?'work':S.busy.includes(k)?'busy':'',d===t?'today':'',due.has(d)?'due':''].join(' ');
+    if(dots.has(d))b.textContent+=' •';
+    b.setAttribute('aria-pressed',S.busy.includes(k));b.disabled=d<t;
+    b.onclick=()=>{S.busy=S.busy.includes(k)?S.busy.filter(x=>x!==k):[...S.busy,k];save();render()};
+    $('cal').append(b);
+  }
+}
+$('k').onchange=()=>{
+  const wk=$('k').value==='weekly';
+  document.querySelectorAll('.big').forEach(l=>{l.hidden=wk;l.querySelector('input').disabled=wk});
+  $('ul').hidden=!wk;$('u').required=wk;$('dl').textContent=wk?'First due date':'Exam or due date';hint();
+};
+$('n').oninput=$('p').oninput=hint;
+$('f').onsubmit=ev=>{
+  ev.preventDefault();
+  const wk=$('k').value==='weekly',lastDay=wk?$('u').value:$('d').value;
+  if(wk&&$('u').value<$('d').value){$('msg').textContent='"Repeats until" must be on or after the first due date.';return}
+  if(toNum(lastDay)<today()){$('msg').textContent='That date has passed.';return}
+  S.exams=S.exams.filter(e=>!e.name.startsWith('Sample:'));
+  S.exams.push({id:Date.now(),kind:$('k').value,name:$('n').value.trim(),date:$('d').value,until:wk?$('u').value:undefined,w:+$('w').value,p:+$('p').value});
+  $('n').value='';$('d').value='';$('msg').textContent='';save();render();check();
+};
+
+let cur=null,timer,dodges=0;
+function show(e,preview){
+  cur={e,preview};dodges=0;
+  const P=plan(),todo=e.clear||(isExam(e)?clearList(e,P):[]);
+  const next=P.find(x=>isExam(x)&&x.need&&toNum(x.date)+3>=toNum(e.date));
+  let title,body;
+  if(todo.length){title=`Clear your plate: ${e.name} is ${away(e)}`;body=`You still have ${names(todo)} to finish. ${e.start<=today()?'Study time has already started.':`Studying starts ${nice(e.start)}.`}`}
+  else if(isExam(e)){title=`Start studying: ${e.name}`;body=`It's worth ${e.w}% and it's ${away(e)}. Future you is watching.`}
+  else{title=`Get it off your plate: ${e.name}`;body=`Due ${nice(toNum(e.date))}.`+(next?` Finish it so you start ${next.name} prep with a clean slate. That exam is ${away(next)}.`:'')}
+  $('pt').textContent=title;$('pb').textContent=body;
+  $('phr').textContent='I am starting now';$('typed').value='';$('snz').style.transform='';
+  $('snz').hidden=!preview&&S.snoozed[e.id]===today();
+  $('pop').hidden=false;document.querySelector('main').inert=true;setTimeout(settle);
+  nudge(e);let left=preview?5:15;clearInterval(timer);
+  const tick=()=>{const ready=left<=0&&$('typed').value.trim().toLowerCase()==='i am starting now';$('ok').disabled=!ready;$('ok').textContent=left>0?`Wait ${left}s`:'Fine, dismiss'};
+  tick();timer=setInterval(()=>{left--;tick()},1000);$('typed').oninput=tick;$('typed').focus();
+}
+function close(){if(cur?.preview){S.preview=0;save()}setTimeout(settle);clearInterval(timer);$('pop').hidden=true;document.querySelector('main').inert=false;cur=null}
+$('ok').onclick=()=>{if(!cur.preview){S.ack[cur.e.id]=today();(cur.e.clear||[]).forEach(x=>S.ack[x.id]=today());save()}close();check()};
+$('snz').onpointerenter=ev=>{if(ev.pointerType==='mouse'&&dodges<3){dodges++;$('snz').style.transform=`translate(${[-120,100,-60][dodges-1]}px,${[50,70,40][dodges-1]}px)`}};
+$('snz').onclick=()=>{if(!cur.preview){S.snoozed[cur.e.id]=today();S.wake=Date.now()+6e5;save()}close()};
+function check(){
+  if(!ready||cur||Date.now()<(S.wake||0))return;
+  const t=today(),P=plan();
+  // From a week before study days begin, warn about everything still in the way.
+  let e;
+  for(const x of P){
+    if(!isExam(x)||!loud(x)||!x.need||x.start<=t||x.start-t>7||S.ack['c'+x.id]===t)continue;
+    const list=clearList(x,P);
+    if(list.length){e={...x,id:'c'+x.id,clear:list};break}
+  }
+  e=e||P.find(x=>loud(x)&&x.need>0&&!x.logged&&x.start<=t&&S.ack[x.id]!==t);
+  if(e)show(e,false);
+}
+function preview(){
+  const P=plan(),x=P.find(e=>isExam(e)&&e.need&&clearList(e,P).length);
+  show(x||{name:'your midterm',date:toStr(today()+7),start:today()+3,clear:[{name:'Lab report'},{name:'Tutorial prep'}]},true);
+}
+$('try').onclick=()=>{S.preview=Date.now();save();preview()};
+let desk=null,lastNudge=0,queue=Promise.resolve();
+// Floating mode: a frameless window that stays on top. Switching reloads the window.
+const NORMAL={width:900,height:750},FLOAT={width:560,height:520,frame:false,alwaysOnTop:true};
+function resume(){
+  if(Date.now()-(S.preview||0)<60000)preview();
+}
+function settle(){
+  queue=queue.then(async()=>{
+    if(!ready||!desk?.permissions||await desk.permissions.state('overlay')!=='granted')return;
+    const on=!!cur,top=(await desk.window.getOptions()).applied.alwaysOnTop;
+    if(!on&&!top)return;
+    await pending;
+    if(on)await desk.window.show();
+    await desk.window.setOptions(on?FLOAT:NORMAL);
+    await desk.window.setVisibleOnAllWorkspaces(on,{visibleOnFullScreen:true});
+    if(on)await desk.window.place({anchor:'center'});
+  }).catch(()=>{});
+}
+// In the installed app: bring the window up and send a notification.
+function nudge(e){
+  if(!desk?.notification)return;
+  lastNudge=Date.now();
+  desk.window.show().catch(()=>{});
+  desk.permissions.state('notifications').then(p=>{if(p==='granted')return desk.notification.show({body:e.clear?`Still to clear before ${e.name}: ${names(e.clear)}`.slice(0,300):`Start now: ${e.name}`})}).catch(()=>{});
+}
+setInterval(()=>{if(!ready)return;if(cur){if(!cur.preview&&Date.now()-lastNudge>=3e5)nudge(cur.e)}else{render();check()}},60000);
+function icon(){
+  const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');
+  x.fillStyle='#d6402b';x.beginPath();x.roundRect(24,24,208,208,48);x.fill();
+  x.fillStyle='#fff';x.font='bold 120px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText('HS',128,134);
+  return c.toDataURL('image/png');
+}
+async function menuBar(){
+  if(await desk.permissions.state('menu-bar')==='granted')await desk.tray.set({title:'Head Start',click:()=>desk.window.show()});
+}
+async function permButton(){
+  const p=await desk.permissions.state();
+  $('perm').hidden=![p.notifications,p['menu-bar'],p.overlay].includes('prompt');
+}
+async function setupDesktop(){
+  desk=window.claude?.use?await window.claude.use('desktop'):null;
+  if(!desk)return;
+  if(desk.notification){
+    desk.app.dock.setIcon(icon()).catch(()=>{});
+    $('perm').onclick=async()=>{try{await desk.permissions.request(['notifications','menu-bar','overlay']);await menuBar();settle()}catch(e){}permButton()};
+    await permButton();await menuBar();settle();
+    return;
+  }
+  const offer=async()=>{
+    const st=await desk.install?.state();
+    $('inst').hidden=!(st==='available'||st==='installed'&&desk.install.open);
+    $('inst').textContent=st==='installed'?'Open the Mac app':'Install as Mac app';
+    $('inst').onclick=()=>desk.install[st==='installed'?'open':'request']().then(offer).catch(()=>{});
+  };
+  await offer();
+}
+setupDesktop().catch(()=>{});
+
+let dl=null;
+window.claude?.use?.('downloads').then(d=>{if(d){dl=d;$('ics').hidden=false}});
+$('ics').onclick=async()=>{
+  const P=plan().filter(e=>loud(e)&&e.need);if(!P.length){$('msg').textContent='Nothing worth more than 10% to save yet.';return}
+  const c=n=>toStr(n).replaceAll('-',''),esc=s=>s.replace(/[\\;,]/g,'\\$&');
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//HeadStart//EN',...P.flatMap(e=>['BEGIN:VEVENT',`UID:headstart-${e.id}`,`DTSTAMP:${c(today())}T000000Z`,`DTSTART;VALUE=DATE:${c(e.start)}`,`DTEND;VALUE=DATE:${c(e.start+1)}`,`SUMMARY:${esc('Start: '+e.name)}`,'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Start now','TRIGGER:PT9H','END:VALARM','END:VEVENT']),'END:VCALENDAR'];
+  try{await dl.save({filename:'head-start.ics',data:lines.join('\r\n')});$('msg').textContent='Saved. Open the file to add it to Calendar.'}catch(e){$('msg').textContent='The file was not saved.'}
+};
+load();
+</script>
+</body>
+</html>
